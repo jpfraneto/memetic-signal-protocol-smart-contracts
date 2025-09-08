@@ -6,6 +6,7 @@ pragma solidity ^0.8.19;
  * @notice A reputation system for cryptocurrency signal callers on Farcaster
  * @dev This contract allows users to make directional predictions about cryptocurrency price movements
  *      and builds a public track record of their accuracy over time using the Memetic Footprint Score (MFS) scoring system.
+ * @dev This contract was written and deployed by @jpfraneto.eth
  * 
  * ============================================================================
  *                            MEMETIC SIGNAL PROTOCOL (MSP)
@@ -88,6 +89,32 @@ pragma solidity ^0.8.19;
  * • Emergency pause mechanism protects against incidents
  * 
  * ============================================================================
+ * DISCLAIMER:
+ * --------------------------------------------------------------------------
+ * This MVP does not cryptographically bind `entryMarketCap` (or other
+ * per-signal data) to the backend via EIP-712 signatures. Instead, the
+ * resolver/owner remains the authoritative source of truth for MFS scoring.
+ *
+ * Implications:
+ * - The `entryMarketCap` value stored on-chain is user-supplied metadata and
+ *   MUST NOT be relied on for scoring or audits.
+ * - Actual MFS calculations are performed off-chain by the resolver using
+ *   canonical price data. The resolver emits the final, authoritative score.
+ * - Abuse prevention is enforced through daily limits, ban/unban mechanics,
+ *   and pausing powers.
+ *
+ * Rationale:
+ * - Simpler UX: no extra backend signature required per signal.
+ * - Faster shipping: acceptable given resolver-authoritative model.
+ *
+ * Future Upgrade Path:
+ * - Per-signal EIP-712 signatures (binding entryMarketCap, token, duration,
+ *   etc.) can be added later to harden cryptographic guarantees.
+ * - Detailed resolution events should be emitted to preserve transparency.
+ *
+ * By design, integrity relies on the backend signer and resolver authority.
+ * This tradeoff is acceptable for the initial release.
+ * --------------------------------------------------------------------------
  */
 
 import "@openzeppelin/contracts/access/Ownable.sol";
@@ -137,7 +164,7 @@ contract MemeticSignalProtocol is Ownable, Pausable {
     uint256 public constant DAY_SECONDS = 86400;
     uint256 public constant MAX_DURATION_DAYS = 365;
     uint8   public constant DAILY_SIGNAL_LIMIT = 1;
-    uint256 public constant MAX_BATCH = 500;
+    uint256 public constant MAX_BATCH = 100;
 
     // ------------------------------ Events -------------------------------
     event WalletAuthorized(uint256 indexed fid, address indexed wallet);
@@ -160,6 +187,7 @@ contract MemeticSignalProtocol is Ownable, Pausable {
         int256 mfsDelta,
         int256 newTotalMFS
     );
+    
 
     event SignalManuallyUpdated(
         uint256 indexed signalId,
@@ -277,7 +305,7 @@ contract MemeticSignalProtocol is Ownable, Pausable {
         int256 oldMfsDelta = sig.mfsDelta;
 
         // Update entry market cap if provided
-        if (newEntryMarketCap > 0) {
+        if (newEntryMarketCap > 0 || newEntryMarketCap > 1e16) {
             sig.entryMarketCap = newEntryMarketCap;
         }
 
@@ -320,7 +348,7 @@ contract MemeticSignalProtocol is Ownable, Pausable {
         if (bannedWallets[msg.sender]) revert WalletBannedErr();
         if (token == address(0) || token.code.length == 0) revert InvalidToken();
         if (durationDays == 0 || durationDays > MAX_DURATION_DAYS) revert InvalidDuration();
-        if (entryMarketCap == 0) revert InvalidMarketCap();
+        if (entryMarketCap == 0 || entryMarketCap > 1e16) revert InvalidMarketCap();
 
         // Resolve or authorize FID
         uint256 fid = authorizedFidOf[msg.sender];
@@ -441,7 +469,7 @@ contract MemeticSignalProtocol is Ownable, Pausable {
         return fidSignals[fid];
     }
 
-    function getCurrentDay() external view returns (uint256) {
+    function getCurrentDay() public view returns (uint256) {
         return block.timestamp / DAY_SECONDS;
     }
 
